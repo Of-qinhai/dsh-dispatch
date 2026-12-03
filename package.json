@@ -1,7 +1,7 @@
 {
   "name": "@ohmynpm/dsh-dispatch",
-  "version": "0.1.0",
-  "description": "接单台：把任务交给空闲设备，完成后回来验收。",
+  "version": "0.1.1",
+  "description": "A DSH plugin for managing coding tasks across your devices.",
   "private": false,
   "type": "module",
   "scripts": {

@@ -111,7 +111,28 @@ window.__ModuleLoader__.load({
     const options = (items, selected) => [...new Set([...(selected ? [selected] : []), ...values(items)])].map(value => e('option', { key: value, value }, value))
     const branchRefs = (refs, remote) => values(refs).filter(ref => ref.startsWith('refs/heads/') || (remote && ref.startsWith(`refs/remotes/${remote}/`) && ref !== `refs/remotes/${remote}/HEAD`))
     const targetRefs = (refs, remote) => [...new Set(branchRefs(refs, remote).map(ref => ref.startsWith('refs/heads/') ? ref : `refs/heads/${ref.slice(`refs/remotes/${remote}/`.length)}`))]
-    const blankRepo = index => ({ key: `repo-${index + 1}`, path: '', remote: '', baseRef: '', targetRef: '', writable: true, _inspection: null, _command: '', _port: 5173 })
+    const blankRepo = index => ({ key: `repo-${index + 1}`, path: '', remote: '', baseRef: '', targetRef: '', writable: true, _previewEnabled: false, _inspection: null, _command: '', _port: 5173 })
+    function RepositoryPreview({ repo, index, locked, attempted, update }) {
+      const controlsId = useId()
+      const enabled = repo.writable && repo._previewEnabled
+      return e('fieldset', { style: { border: 0, padding: 0, margin: '20px 0 0', minWidth: 0 } },
+        e('legend', { style: { fontSize: 12, marginBottom: 8 } }, '本仓库预览'),
+        e('label', { className: 'dd-check' }, e('input', { type: 'checkbox', name: `preview-enabled-${index}`, disabled: locked || !repo.writable, checked: enabled, 'aria-controls': controlsId, onChange: event => update(index, { _previewEnabled: event.target.checked }) }), '启用固定端口预览'),
+        !repo.writable && e('p', { className: 'dd-hint' }, '只读仓库不启动预览服务。'),
+        enabled && e('div', { id: controlsId },
+          e('div', { className: 'dd-row' },
+            e(Field, { as: 'select', label: '预览脚本', value: repo._script ?? '', disabled: locked, onChange: event => { const script = repo._inspection?.scripts?.find(script => script.name === event.target.value); update(index, { _script: event.target.value, _command: script ? JSON.stringify(script.command) : '', _port: script?.port ?? repo._port }) }, hint: repo._command ? '已配置预览命令；可重新检测后选择脚本。' : '读取分支时同时检测 package.json 脚本。' }, e('option', { value: '' }, repo._command ? '已配置的命令' : '请选择预览脚本'), (repo._inspection?.scripts ?? []).map(script => e('option', { key: script.name, value: script.name }, script.name))),
+            e(Field, { label: '固定端口', type: 'number', min: 1024, max: 65535, step: 1, value: repo._port, attempted, disabled: locked, onChange: event => {
+              const port = event.target.value
+              let command = repo._command
+              try {
+                const argv = JSON.parse(command)
+                if (Array.isArray(argv)) command = JSON.stringify(argv.map((argument, position) => ['--port', '-p'].includes(argv[position - 1]) ? port : typeof argument === 'string' && argument.startsWith('--port=') ? `--port=${port}` : argument))
+              } catch {}
+              update(index, { _port: port, _command: command })
+            }, hint: '每个服务使用独立端口，不抢占外部进程。' })),
+          e('details', null, e('summary', null, '手动配置启动命令'), e(Field, { label: '预览命令 argv', as: 'textarea', value: repo._command, disabled: locked, onChange: event => update(index, { _command: event.target.value, _script: '' }), spellCheck: false, hint: '字符串参数数组，不经 shell；在此配置当前仓库的启动命令。' }))))
+    }
     function MigrationNotice({ snapshot, busy, confirm }) {
       if (!snapshot.device.credentialReady || !snapshot.migration?.available || snapshot.configuration.projects.length) return null
       return e('div', { className: 'dd-note' }, e('h2', null, '从旧版 Baton 继续'), e('p', null, '检测到旧接单数据。请在新建项目前导入，保留任务、原基线、会话和工作区。先停止旧 Worker 并核对活动会话。'), e(Button, { small: true, disabled: !!busy, onClick: () => confirm({ title: '导入旧版接单数据？', description: '请先停止旧 Worker，并确认旧会话、队列和待批准操作已停止。导入不会覆盖接单台已有项目，失败保留原数据。', label: '确认导入旧数据', action: 'migration.import', data: { confirmed: true } }) }, '导入旧版接单数据'))
@@ -122,10 +143,25 @@ window.__ModuleLoader__.load({
       const [root, setRoot] = useState(snapshot.configuration.workspaceRoot ?? '')
       const [repos, setRepos] = useState(() => project?.repositories.map(repo => {
         const service = project.preview?.services.find(service => service.repository === repo.key)
-        return { ...repo, _inspection: null, _command: service ? JSON.stringify(service.command) : '', _port: service?.port ?? 5173, _script: '' }
+        return { ...repo, _previewEnabled: !!service, _inspection: null, _command: service ? JSON.stringify(service.command) : '', _port: service?.port ?? 5173, _script: '' }
       }) ?? [blankRepo(0)])
-      const [previewEnabled, setPreviewEnabled] = useState(!!project?.preview)
       const [previewUrl, setPreviewUrl] = useState(project?.preview?.url ?? '')
+      const previewEnabled = repos.some(repo => repo.writable && repo._previewEnabled)
+      const previewRepository = useRef(project?.preview?.services.find(service => service.port === Number(new URL(project.preview.url).port))?.repository)
+      useEffect(() => {
+        const services = repos.filter(repo => repo.writable && repo._previewEnabled && repo._command.trim())
+        const selected = services.find(repo => repo.key === previewRepository.current) ?? services[0]
+        previewRepository.current = selected?.key
+        if (!selected) { if (!previewEnabled) setPreviewUrl(''); return }
+        const port = Number(selected._port)
+        if (!Number.isInteger(port) || port < 1024 || port > 65535) return
+        setPreviewUrl(value => {
+          if (value && !safePreviewUrl(value)) return value
+          const address = new URL(value || `http://127.0.0.1:${port}/`)
+          address.port = String(port)
+          return address.href
+        })
+      }, [repos])
       const [tools, setTools] = useState(JSON.stringify(project?.materials?.linkedTools ?? []))
       const [profile, setProfile] = useState(project?.materials?.profile ?? '')
       const [attempted, setAttempted] = useState(false)
@@ -150,7 +186,10 @@ window.__ModuleLoader__.load({
         resolveTimer.current = setTimeout(resolveUrl, 450)
         return () => { clearTimeout(resolveTimer.current); resolveSequence.current++ }
       }, [url, project])
-      function update(index, patch) { setRepos(current => current.map((repo, position) => position === index ? { ...repo, ...patch } : repo)) }
+      function update(index, patch) {
+        if (patch.key && previewRepository.current === repos[index].key) previewRepository.current = patch.key
+        setRepos(current => current.map((repo, position) => position === index ? { ...repo, ...patch } : repo))
+      }
       async function inspect(index, path = repos[index].path) {
         setError(''); setWorking(`inspect-${index}`)
         try {
@@ -171,7 +210,7 @@ window.__ModuleLoader__.load({
           if (!service?.pickDirectory) throw new Error('目录选择器尚未就绪，也可以手动填写绝对路径。')
           const path = await service.pickDirectory()
           if (path) {
-            update(index, { path, remote: '', baseRef: '', targetRef: '', _inspection: null, _command: '', _script: '' })
+            update(index, { path, remote: '', baseRef: '', targetRef: '', _inspection: null, _previewEnabled: false, _command: '', _script: '' })
             await inspect(index, path)
           }
         } catch (failure) { setError(failure.message) }
@@ -189,7 +228,8 @@ window.__ModuleLoader__.load({
           if (!Array.isArray(linkedTools)) throw new Error('资料工具必须是 JSON 数组。')
           const next = { key: resolved.key, repositories: repos.map(({ key, path, remote, baseRef, targetRef, writable }) => ({ key, path, remote, baseRef, targetRef, writable })), materials: { reader: 'meegle', linkedTools, ...(profile.trim() ? { profile: profile.trim() } : {}) } }
           if (previewEnabled) {
-            const services = repos.filter(repo => repo.writable && repo._command.trim()).map(repo => {
+            const services = repos.filter(repo => repo.writable && repo._previewEnabled).map(repo => {
+              if (!repo._command.trim()) throw new Error(`请为仓库 ${repos.indexOf(repo) + 1} 选择预览脚本，或填写启动命令。`)
               let command
               try { command = JSON.parse(repo._command) } catch { throw new Error('预览命令必须是参数数组；也可以直接选择检测到的脚本。') }
               if (!Array.isArray(command) || !command.length || command.some(value => typeof value !== 'string' || !value || value.includes('\0'))) throw new Error('预览命令必须是非空字符串参数数组。')
@@ -200,6 +240,8 @@ window.__ModuleLoader__.load({
             if (!services.length) throw new Error('请至少选择一个预览脚本，或在高级设置填写参数数组。')
             if (new Set(services.map(service => service.port)).size !== services.length) throw new Error('每个预览服务需要不同的固定端口。')
             if (!safePreviewUrl(previewUrl)) throw new Error('预览地址只支持本机 localhost、127.0.0.1 或 [::1] 的 HTTP(S) 地址，不能包含查询参数或片段。')
+            const address = new URL(previewUrl)
+            if (!services.some(service => service.port === Number(address.port || (address.protocol === 'https:' ? 443 : 80)))) throw new Error('预览地址端口必须属于已启用的仓库服务。')
             next.preview = { url: previewUrl, services }
           }
           const configuration = { ...snapshot.configuration, version: 1, workspaceRoot: root, maxConcurrentJobs: snapshot.configuration.maxConcurrentJobs ?? 1, projects: project ? snapshot.configuration.projects.map(existing => existing.key === project.key ? next : existing) : [...snapshot.configuration.projects, next] }
@@ -217,26 +259,24 @@ window.__ModuleLoader__.load({
           e('div', { className: 'dd-section-head', style: { marginTop: 28 } }, e('h2', null, '本地仓库'), e(Button, { small: true, disabled: locked, onClick: () => setRepos(current => { let index = 0; while (current.some(repo => repo.key === `repo-${index + 1}`)) index++; return [...current, blankRepo(index)] }) }, e(Icon, { name: 'plus' }), '添加仓库')),
           repos.map((repo, index) => e('section', { className: 'dd-repo', key: index, 'aria-label': `仓库 ${index + 1}` },
             e('div', { className: 'dd-section-head' }, e('h3', null, `仓库 ${String(index + 1).padStart(2, '0')}`), repos.length > 1 && e(Button, { small: true, disabled: locked, onClick: () => setRepos(current => current.filter((_, position) => position !== index)) }, '移除此仓库')),
-            e(Field, { label: '仓库路径', required: true, pattern: '(?:/|[A-Za-z]:).*', value: repo.path, attempted, onChange: event => update(index, { path: event.target.value, remote: '', baseRef: '', targetRef: '', _inspection: null, _command: '', _script: '' }), placeholder: '/path/to/repository', hint: '本机已有的 Git 仓库根目录。' }),
+            e(Field, { label: '仓库路径', required: true, pattern: '(?:/|[A-Za-z]:).*', value: repo.path, attempted, onChange: event => update(index, { path: event.target.value, remote: '', baseRef: '', targetRef: '', _inspection: null, _previewEnabled: false, _command: '', _script: '' }), placeholder: '/path/to/repository', hint: '本机已有的 Git 仓库根目录。' }),
             e('div', { className: 'dd-actions', style: { marginBottom: 18 } }, e(Button, { small: true, disabled: locked, onClick: () => browse(index) }, e(Icon, { name: 'folder' }), '选择仓库目录'), e(Button, { small: true, disabled: locked || !repo.path.trim(), onClick: () => inspect(index) }, working === `inspect-${index}` ? '读取中…' : '读取分支')),
             e('div', { className: 'dd-row three' }, e(Field, { as: 'select', label: '远端', value: repo.remote, required: true, attempted, onChange: event => update(index, { remote: event.target.value, baseRef: '', targetRef: '' }) }, e('option', { value: '' }, '请选择远端'), options(repo._inspection?.remotes, repo.remote)),
               e(Field, { as: 'select', label: '开发基线', value: repo.baseRef, required: true, attempted, onChange: event => update(index, { baseRef: event.target.value }), hint: '从明确选择的分支固定提交 SHA，不列出标签。' }, e('option', { value: '' }, '请选择基线'), options(branchRefs(repo._inspection?.refs, repo.remote), repo.baseRef)),
               e(Field, { as: 'select', label: '交付目标', value: repo.targetRef, required: true, attempted, onChange: event => update(index, { targetRef: event.target.value }), hint: '所选远端分支映射为同名本地目标；不会 checkout、推送或合并。' }, e('option', { value: '' }, '请选择交付目标'), options(targetRefs(repo._inspection?.refs, repo.remote), repo.targetRef.startsWith('refs/heads/') ? repo.targetRef : ''))),
-            e('label', { className: 'dd-check' }, e('input', { type: 'checkbox', name: `writable-${index}`, checked: repo.writable, onChange: event => { const writable = event.target.checked; update(index, { writable, ...(!writable ? { _command: '', _script: '' } : {}) }); if (!writable && !repos.some((other, position) => position !== index && other.writable)) { setPreviewEnabled(false); setPreviewUrl('') } } }), '允许任务修改此仓库'),
-            !repo.writable && e('p', { className: 'dd-hint' }, '只读仓库不启动预览服务。'),
-            previewEnabled && repo.writable && e('div', { className: 'dd-row' }, e(Field, { as: 'select', label: '预览脚本', value: repo._script ?? '', onChange: event => { const script = repo._inspection?.scripts?.find(script => script.name === event.target.value); update(index, { _script: event.target.value, _command: script ? JSON.stringify(script.command) : '', _port: script?.port ?? repo._port }); if (script && !previewUrl) setPreviewUrl(`http://127.0.0.1:${script.port ?? 5173}/`) }, hint: repo._command ? '已配置预览命令；可重新检测后选择脚本。' : '读取分支时同时检测 package.json 脚本。' }, e('option', { value: '' }, repo._command ? '已保存的命令' : '不启动此仓库'), (repo._inspection?.scripts ?? []).map(script => e('option', { key: script.name, value: script.name }, script.name))), e(Field, { label: '固定端口', type: 'number', min: 1024, max: 65535, step: 1, value: repo._port, attempted, onChange: event => {
-              const port = event.target.value
-              let command = repo._command
-              if (repo._script && command) {
-                const argv = JSON.parse(command)
-                command = JSON.stringify(argv.map((argument, position) => ['--port', '-p'].includes(argv[position - 1]) ? port : argument.startsWith('--port=') ? `--port=${port}` : argument))
-              }
-              update(index, { _port: port, _command: command })
-              if (index === 0) setPreviewUrl(`http://127.0.0.1:${port}/`)
-            }, hint: '端口被外部进程占用时不会抢占。' })))),
-          e('label', { className: 'dd-check' }, e('input', { type: 'checkbox', name: 'preview-enabled', disabled: !repos.some(repo => repo.writable), checked: previewEnabled, onChange: event => setPreviewEnabled(event.target.checked) }), '启用固定端口预览'),
-          previewEnabled && e(Field, { label: '本机预览地址', type: 'url', required: true, value: previewUrl, attempted, onChange: event => setPreviewUrl(event.target.value), placeholder: 'http://127.0.0.1:5173/', hint: '选择上方脚本即可带入端口，多个仓库可分别启动服务。' }),
-          e('details', null, e('summary', null, '高级设置'), e('p', { className: 'dd-hint' }, '资料读取使用 Meegle；工作区与仓库标识已有安全默认，通常无需修改。'), e(Field, { label: '任务工作区', required: true, value: root, attempted, onChange: event => setRoot(event.target.value), hint: '任务在此目录中创建独立 worktree，不切换日常仓库。' }), e(Field, { label: '资料工具 linkedTools', as: 'textarea', value: tools, onChange: event => setTools(event.target.value), spellCheck: false, hint: 'JSON 数组，例如 []。不会自动增加外部工具。' }), e(Field, { label: '执行 profile', value: profile, onChange: event => setProfile(event.target.value), hint: '留空使用本机默认 profile。' }), repos.map((repo, index) => e('div', { key: index }, e(Field, { label: `仓库 ${index + 1} 标识`, required: true, pattern: '[A-Za-z0-9_\\-]{1,64}', maxLength: 64, value: repo.key, attempted, onChange: event => update(index, { key: event.target.value }), hint: '1–64 个字母、数字、下划线或连字符，不支持点。' }), previewEnabled && repo.writable && e(Field, { label: `${repo.key || `仓库 ${index + 1}`} 的预览 argv`, as: 'textarea', value: repo._command, onChange: event => update(index, { _command: event.target.value, _script: '' }), spellCheck: false, hint: '字符串参数数组，不经 shell；留空表示不启动此仓库。' })))),
+            e('label', { className: 'dd-check' }, e('input', { type: 'checkbox', name: `writable-${index}`, checked: repo.writable, onChange: event => { const writable = event.target.checked; update(index, { writable, ...(!writable ? { _previewEnabled: false, _command: '', _script: '' } : {}) }) } }), '允许任务修改此仓库'),
+            e(RepositoryPreview, { repo, index, locked, attempted, update }))),
+          previewEnabled && e(Field, { label: '本机预览地址', type: 'url', required: true, value: previewUrl, attempted, onChange: event => {
+            const value = event.target.value
+            setPreviewUrl(value)
+            const address = safePreviewUrl(value)
+            if (address) {
+              const port = Number(new URL(address).port)
+              const selected = repos.find(repo => repo.writable && repo._previewEnabled && Number(repo._port) === port)
+              if (selected) previewRepository.current = selected.key
+            }
+          }, placeholder: 'http://127.0.0.1:5173/', hint: '各仓库的预览服务会一起启动；此处指定默认打开的页面。' }),
+          e('details', null, e('summary', null, '高级设置'), e('p', { className: 'dd-hint' }, '资料读取使用 Meegle；工作区与仓库标识已有安全默认，通常无需修改。'), e(Field, { label: '任务工作区', required: true, value: root, attempted, onChange: event => setRoot(event.target.value), hint: '任务在此目录中创建独立 worktree，不切换日常仓库。' }), e(Field, { label: '资料工具 linkedTools', as: 'textarea', value: tools, onChange: event => setTools(event.target.value), spellCheck: false, hint: 'JSON 数组，例如 []。不会自动增加外部工具。' }), e(Field, { label: '执行 profile', value: profile, onChange: event => setProfile(event.target.value), hint: '留空使用本机默认 profile。' }), repos.map((repo, index) => e('div', { key: index }, e(Field, { label: `仓库 ${index + 1} 标识`, required: true, pattern: '[A-Za-z0-9_\\-]{1,64}', maxLength: 64, value: repo.key, attempted, onChange: event => update(index, { key: event.target.value }), hint: '1–64 个字母、数字、下划线或连字符，不支持点。' })))),
           error && e('p', { role: 'alert', className: 'dd-note' }, error),
           e('div', { className: 'dd-form-footer' }, e('p', null, '保存后立即生效，无需重载插件。'), e(Button, { type: 'submit', primary: true, disabled: locked }, busy === 'projects.save' ? '保存中…' : '保存项目', e(Icon, { name: 'check' })))))
     }

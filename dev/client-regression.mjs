@@ -17,11 +17,13 @@ if (!base) {
 }
 const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' }) })
 const failures = []
+let passed = 0
 const bundle = { version: 1, serverUrl: 'wss://dispatch.invalid/ws', workerId: '00000000-0000-0000-0000-00000000000a', workerToken: 'synthetic-private-device-token-never-persisted', displayName: '我的模拟设备' }
 const connectionCode = 'dsh-dispatch:v1:' + Buffer.from(JSON.stringify(bundle)).toString('base64')
 const control = (page, data) => page.request.post(base + '/__preview', { data })
 const state = async page => (await page.request.get(base + '/__preview/state')).json()
 async function check(name, scenario, run, viewport = { width: 1360, height: 1000 }) {
+  if (process.env.DISPATCH_BROWSER_FILTER && !name.includes(process.env.DISPATCH_BROWSER_FILTER)) return
   const context = await browser.newContext({ viewport })
   const page = await context.newPage()
   page.setDefaultTimeout(6000)
@@ -39,6 +41,7 @@ async function check(name, scenario, run, viewport = { width: 1360, height: 1000
     assert.equal(await page.evaluate(() => localStorage.length), 0)
     assert.equal(await page.evaluate(() => sessionStorage.length), 0)
     console.log('PASS ' + name)
+    passed++
   } catch (error) {
     failures.push(name)
     await page.screenshot({ path: join(output, `failure-${failures.length}.png`), fullPage: true }).catch(() => {})
@@ -97,6 +100,74 @@ try {
     await expect(page.getByRole('heading', { name: '事情在推进，你随时回来。' })).toBeVisible()
     assert.equal((await state(page)).enabled, true)
   })
+
+  await check('repository previews configure independently and preserve existing services', 'home', async page => {
+    await page.getByRole('button', { name: '项目与设备', exact: true }).click()
+    await page.getByRole('button', { name: '编辑项目', exact: true }).click()
+    const web = page.getByRole('region', { name: '仓库 1', exact: true })
+    await expect(web.getByLabel('启用固定端口预览', { exact: true })).toBeChecked()
+    await page.getByRole('button', { name: '添加仓库', exact: true }).click()
+    const api = await inspectRepo(page, 1, '/example/repos/api')
+    await expect(api.getByLabel('启用固定端口预览', { exact: true })).not.toBeChecked()
+    await expect(api.getByLabel('预览脚本', { exact: true })).toHaveCount(0)
+    await api.getByLabel('启用固定端口预览', { exact: true }).check()
+    await page.getByRole('button', { name: '保存项目', exact: true }).click()
+    await expect(page.getByRole('alert')).toContainText('仓库 2')
+    await api.getByLabel('预览脚本', { exact: true }).selectOption('dev')
+    await page.getByRole('button', { name: '保存项目', exact: true }).click()
+    await expect(page.getByRole('alert')).toContainText('不同的固定端口')
+    await api.getByLabel('固定端口', { exact: true }).fill('3000')
+    await expect(page.getByLabel('本机预览地址', { exact: true })).toHaveValue('http://127.0.0.1:5173/')
+    await page.screenshot({ path: join(output, '09-repository-previews.png'), fullPage: true })
+    await page.getByRole('button', { name: '保存项目', exact: true }).click()
+    await expect(page.getByRole('heading', { name: '事情在推进，你随时回来。' })).toBeVisible()
+    let project = (await state(page)).configuration.projects[0]
+    const apiKey = project.repositories[1].key
+    assert.equal(project.preview.services.length, 2)
+    assert.ok(project.preview.services[1].command.includes('3000'))
+    await page.getByRole('button', { name: '项目与设备', exact: true }).click()
+    await page.getByRole('button', { name: '编辑项目', exact: true }).click()
+    await expect(web.getByLabel('启用固定端口预览', { exact: true })).toBeChecked()
+    await expect(api.getByLabel('启用固定端口预览', { exact: true })).toBeChecked()
+    await expect(api.getByLabel('固定端口', { exact: true })).toHaveValue('3000')
+    await api.getByLabel('固定端口', { exact: true }).fill('3001')
+    await web.getByLabel('启用固定端口预览', { exact: true }).uncheck()
+    await expect(page.getByLabel('本机预览地址', { exact: true })).toHaveValue('http://127.0.0.1:3001/')
+    await expect(api.getByLabel('启用固定端口预览', { exact: true })).toBeChecked()
+    await web.getByLabel('启用固定端口预览', { exact: true }).check()
+    await expect(web.getByLabel('固定端口', { exact: true })).toHaveValue('5173')
+    await web.getByLabel('允许任务修改此仓库', { exact: true }).uncheck()
+    await expect(web.getByLabel('启用固定端口预览', { exact: true })).toBeDisabled()
+    await expect(web.getByLabel('启用固定端口预览', { exact: true })).not.toBeChecked()
+    await page.getByRole('button', { name: '保存项目', exact: true }).click()
+    await expect(page.getByRole('heading', { name: '事情在推进，你随时回来。' })).toBeVisible()
+    project = (await state(page)).configuration.projects[0]
+    assert.deepEqual(project.preview.services.map(service => service.repository), [apiKey])
+    assert.ok(project.preview.services[0].command.includes('3001'))
+  })
+
+  await check('secondary repository preview keeps its URL when ports or repository positions change', 'connected', async page => {
+    await resolveProject(page)
+    await inspectRepo(page)
+    await page.getByRole('button', { name: '添加仓库', exact: true }).click()
+    const api = await inspectRepo(page, 1, '/example/repos/api')
+    await api.getByLabel('启用固定端口预览', { exact: true }).check()
+    await api.getByLabel('预览脚本', { exact: true }).selectOption('dev')
+    await api.getByLabel('固定端口', { exact: true }).fill('3000')
+    await expect(page.getByLabel('本机预览地址', { exact: true })).toHaveValue('http://127.0.0.1:3000/')
+    await page.getByLabel('本机预览地址', { exact: true }).fill('http://localhost:3000/dashboard/')
+    await api.getByLabel('固定端口', { exact: true }).fill('3001')
+    await expect(page.getByLabel('本机预览地址', { exact: true })).toHaveValue('http://localhost:3001/dashboard/')
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.dd')].every(node => node.scrollWidth <= node.clientWidth + 1)))
+    await page.screenshot({ path: join(output, '10-mobile-repository-previews.png'), fullPage: true })
+    await page.getByRole('region', { name: '仓库 1', exact: true }).getByRole('button', { name: '移除此仓库', exact: true }).click()
+    await expect(page.getByRole('region', { name: '仓库 1', exact: true }).getByLabel('启用固定端口预览', { exact: true })).toBeChecked()
+    await page.getByRole('button', { name: '保存项目', exact: true }).click()
+    await expect(page.getByRole('heading', { name: '准备好了，开始接单。' })).toBeVisible()
+    const project = (await state(page)).configuration.projects[0]
+    assert.equal(project.preview.url, 'http://localhost:3001/dashboard/')
+    assert.deepEqual(project.preview.services.map(service => service.repository), ['repo-2'])
+  }, { width: 390, height: 844 })
 
   await check('connection code failure clears secret, file clears immediately and retry recovers', null, async page => {
     await control(page, { failNext: { action: 'connection.save', code: 'auth_failed' } })
@@ -378,7 +449,7 @@ try {
     await page.getByRole('button', { name: '添加仓库', exact: true }).click()
     await inspectRepo(page, 0)
     await inspectRepo(page, 1, '/example/repos/api')
-    await page.getByLabel('启用固定端口预览', { exact: true }).check()
+    await page.getByRole('region', { name: '仓库 1', exact: true }).getByLabel('启用固定端口预览', { exact: true }).check()
     await page.getByRole('region', { name: '仓库 1', exact: true }).getByLabel('预览脚本', { exact: true }).selectOption('dev')
     await page.getByRole('region', { name: '仓库 2', exact: true }).getByLabel('允许任务修改此仓库', { exact: true }).uncheck()
     await page.getByRole('button', { name: '保存项目', exact: true }).click()
@@ -471,4 +542,4 @@ try {
 }
 console.log(`Screenshots: ${output}`)
 if (failures.length) { console.error(`${failures.length} browser regressions failed`); process.exitCode = 1 }
-else console.log('16 browser regressions passed; synthetic local API only.')
+else console.log(`${passed} browser regressions passed; synthetic local API only.`)

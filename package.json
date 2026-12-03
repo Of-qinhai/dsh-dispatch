@@ -1,6 +1,6 @@
 {
   "name": "@ohmynpm/dsh-dispatch",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "A DSH plugin for managing coding tasks across your devices.",
   "private": false,
   "type": "module",

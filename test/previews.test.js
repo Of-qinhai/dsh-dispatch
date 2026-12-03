@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -40,6 +40,34 @@ test('preview keeps a fixed URL, requires explicit switching and releases owned 
   const external = createServer()
   await new Promise(resolve => external.listen(port, '127.0.0.1', resolve))
   await close(external)
+}))
+
+test('two repository services start in their own workspaces and release both fixed ports', () => fixture(async ({ manager, job, directory }) => {
+  const webPath = join(directory, 'web')
+  const apiPath = join(directory, 'api')
+  await Promise.all([mkdir(webPath), mkdir(apiPath)])
+  const webPort = await freePort()
+  let apiPort = await freePort()
+  while (apiPort === webPort) apiPort = await freePort()
+  const record = job('job-multi-repo')
+  record.manifest.repositories = [{ key: 'web', path: webPath, writable: true }, { key: 'api', path: apiPath, writable: true }]
+  const config = {
+    repositories: [{ key: 'web' }, { key: 'api' }],
+    preview: {
+      url: `http://127.0.0.1:${webPort}/`,
+      services: [['web', webPort], ['api', apiPort]].map(([repository, port]) => ({ repository, port, command: [process.execPath, '-e', `require('node:http').createServer((request,response)=>response.end(process.cwd())).listen(${port},'127.0.0.1')`] })),
+    },
+  }
+  const preview = await manager.start({ job: record, project: config })
+  assert.equal(preview.url, config.preview.url)
+  assert.equal(await (await fetch(preview.url)).text(), webPath)
+  assert.equal(await (await fetch(`http://127.0.0.1:${apiPort}/`)).text(), apiPath)
+  await manager.stop(record.id)
+  for (const port of [webPort, apiPort]) {
+    const listener = createServer()
+    await new Promise(resolve => listener.listen(port, '127.0.0.1', resolve))
+    await close(listener)
+  }
 }))
 
 test('an unrelated listener is never stopped or mistaken for the managed preview', () => fixture(async ({ manager, job, project }) => {

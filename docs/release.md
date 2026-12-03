@@ -1,5 +1,16 @@
 # 独立接单台交付记录
 
+## npm 发布：2026-12-03
+
+- `@ohmynpm/dsh-baton@0.8.1` 已正式发布，`latest` 为 `0.8.1`。通过现有 GitHub Actions Trusted Publishing 发布，包含 provenance。
+- `@ohmynpm/dsh-dispatch@0.1.0` 已正式发布，`latest` 为 `0.1.0`。首版通过本机 npm 认证发布，不包含 provenance；源码对应提交 `20746e0`。
+- 两个官方 registry 安装包均已下载核验：Baton 14 个文件、接单台 18 个文件，SHA-512 与 registry 完整性字段一致，运行文件与对应源码逐字节一致，安装补丁为空配置或安全占位配置，未打包私有配置、凭据或 Rust 服务端。
+- Baton 71 项、接单台 140 项测试通过；打包检查兼容 npm 10 的数组输出与 npm 12 的包名映射输出。
+- 接单台源码仓库为 `https://github.com/Of-qinhai/dsh-dispatch`。后续版本的 tag 发布工作流已准备，Trusted Publisher 尚未授权；后续可继续在本机认证发布，或配置该仓库的 `release.yml` 后启用 CI 发布。
+- 本次未替换已安装的 DSH 插件，未重载应用、迁移真实任务或改动私有状态。
+
+以下为拆分完成时的原始交付记录。
+
 日期：2026-12-02。
 
 ## 职责与版本

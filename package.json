@@ -1,0 +1,47 @@
+{
+  "name": "@ohmynpm/dsh-dispatch",
+  "version": "0.1.0",
+  "description": "接单台：把任务交给空闲设备，完成后回来验收。",
+  "private": false,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "preview": "node dev/server.mjs",
+    "test:client": "node dev/client-regression.mjs",
+    "test:integration": "node dev/dispatch-parallel-integration.mjs",
+    "test:feishu-integration": "node dev/feishu-integration.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js", "client.js", "connection.js", "settings.js", "migration.js", "connect.mjs",
+    "jobs.js", "projects.js", "project-settings.js", "workspaces.js", "previews.js",
+    "locale/*.json", "icon.svg", "cordis.patch.yml", "README.md", "LICENSE"
+  ],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-conversation", "@deepseek-ai/dsh-client-ui-sidebar"]
+    }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Of-qinhai/dsh-dispatch.git"
+  },
+  "homepage": "https://github.com/Of-qinhai/dsh-dispatch#readme",
+  "bugs": { "url": "https://github.com/Of-qinhai/dsh-dispatch/issues" },
+  "bin": { "dispatch-connect": "./connect.mjs" },
+  "publishConfig": { "access": "public" }
+}

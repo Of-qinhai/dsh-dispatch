@@ -1,0 +1,14 @@
+node_modules/
+coverage/
+*.tgz
+.DS_Store
+*.local.*
+.env*
+dispatch-device.json
+*-connection.json
+identity.json
+connection.json
+settings.json
+projects.json
+jobs.json
+dispatch.lock

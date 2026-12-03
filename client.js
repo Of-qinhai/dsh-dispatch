@@ -43,7 +43,13 @@ window.__ModuleLoader__.load({
       const paths = { box: ['M4 8.5 12 4l8 4.5V17l-8 4-8-4Z', 'm4 8.5 8 4.5 8-4.5M12 13v8M8 6.2l8 4.5'], arrow: ['M5 12h14m-5-5 5 5-5 5'], back: ['M19 12H5m5-5-5 5 5 5'], folder: ['M3 7h7l2 2h9v11H3Z', 'M3 7V4h7l2 3'], monitor: ['M3 4h18v13H3Z', 'M8 21h8m-4-4v4'], plus: ['M12 5v14M5 12h14'], check: ['m5 12 4 4L19 6'], pause: ['M8 5v14M16 5v14'] }
       return e('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, ...props }, (paths[name] ?? paths.box).map((path, index) => e('path', { key: index, d: path })))
     }
-    function SidebarIcon() { return e(Icon) }
+    function CourierIcon({ size = 20 }) {
+      return e('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', style: { flex: 'none' }, 'aria-hidden': true, focusable: 'false' },
+        e('path', { d: 'M7 4h13a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z' }),
+        e('path', { d: 'm8 8 3 2.5L8 13m6 0h3M1 8h1M0 12h2' }),
+        e('circle', { cx: 8, cy: 20, r: 1.5 }), e('circle', { cx: 19, cy: 20, r: 1.5 }))
+    }
+    function SidebarIcon({ size = 18 }) { return e(CourierIcon, { size }) }
     function Button({ children, primary, small, quiet, className = '', ...props }) {
       return e('button', { type: 'button', className: `dd-button${primary ? ' primary' : ''}${small ? ' small' : ''}${quiet ? ' quiet' : ''} ${className}`, ...props }, children)
     }
@@ -99,7 +105,7 @@ window.__ModuleLoader__.load({
         finally { pending.current = false }
       }
       return e('div', null, connected && e(Button, { quiet: true, className: 'dd-back', disabled: !!busy, onClick: onBack }, e(Icon, { name: 'back' }), '返回设备设置'), !connected && e(Steps, { step: 0 }),
-        e('div', { className: 'dd-hero' }, e(Heading, { eyebrow: '01 / A PLACE FOR YOUR NEXT TASK', title: connected ? '更新这台设备的接入凭据' : '让空闲的设备，接住下一件事。' }, connected ? '先暂停接单并确认会话已闲置。使用同一设备身份与服务地址更新令牌，项目与历史记录会保留。' : '连接这台设备，选好项目与代码基线。接下来的任务会在独立工作区里执行，完成后回来验收。'), e('div', { className: 'dd-stamp' }, '独立接入', e('strong', null, '设备凭据 · 项目授权'), '私有接入内容只用于验证连接。')),
+        e('div', { className: 'dd-hero' }, e(Heading, { eyebrow: '01 / A PLACE FOR YOUR NEXT TASK', title: connected ? '更新这台设备的接入凭据' : '让空闲的设备，接住下一件事。' }, connected ? '先暂停接单并确认会话已闲置。使用同一设备身份与服务地址更新令牌，项目与历史记录会保留。' : '把吃灰的设备重新用起来。一举飞升。'), e('div', { className: 'dd-stamp' }, '独立接入', e('strong', null, '设备凭据 · 项目授权'), '私有接入内容只用于验证连接。')),
         e('form', { className: 'dd-form dd-paper', noValidate: true, 'aria-busy': !!busy, onSubmit: async event => { if (!validSubmit(event, setAttempted)) return; const connection = code.trim(); setCode(''); if (await execute('connection.save', { connection })) onSaved() } },
           e('h2', null, '连接设备'), e('p', { className: 'dd-lead' }, '向管理员获取私有接入文件或连接码。验证成功后才保存。'),
           e('label', { className: 'dd-file', htmlFor: fileId }, e(Icon, { name: 'folder' }), e('strong', null, busy ? '正在验证接入内容…' : '选择私有接入文件'), e('span', null, 'JSON 文件 · 仅用于本次验证'), e('input', { id: fileId, name: 'connection-file', type: 'file', accept: '.json,application/json', disabled: !!busy, onChange: importFile })),
@@ -329,7 +335,7 @@ window.__ModuleLoader__.load({
       }
       const previewLink = safePreviewUrl(snapshot.preview?.url)
       const online = snapshot.connection.state === 'online'
-      return e('div', null, e('div', { className: 'dd-hero' }, e(Heading, { eyebrow: 'DISPATCH DESK / YOUR DEVICE AT WORK', title: snapshot.enabled ? '事情在推进，你随时回来。' : '暂歇接单，手上的事继续。' }, snapshot.enabled ? `最多同时处理 ${snapshot.configuration.maxConcurrentJobs ?? 1} 项任务。完成的工作留在这里，等你验收。` : '暂停只停止领取新任务，进行中的任务与结果仍持续观察。'), e('div', { className: 'dd-stamp' }, '本机设备', e('strong', null, snapshot.device.displayName), online ? '设备已连接 · 私有执行' : '连接暂时中断 · 保留本机记录')),
+      return e('div', null, e('div', { className: 'dd-hero' }, e(Heading, { eyebrow: 'DSH COURIER / YOUR DEVICE AT WORK', title: snapshot.enabled ? '事情在推进，你随时回来。' : '暂歇接单，手上的事继续。' }, snapshot.enabled ? `最多同时处理 ${snapshot.configuration.maxConcurrentJobs ?? 1} 项任务。完成的工作留在这里，等你验收。` : '暂停只停止领取新任务，进行中的任务与结果仍持续观察。'), e('div', { className: 'dd-stamp' }, '本机设备', e('strong', null, snapshot.device.displayName), online ? '设备已连接 · 私有执行' : '连接暂时中断 · 保留本机记录')),
         snapshot.preview?.jobId && snapshot.preview.state !== 'idle' && e('div', { className: 'dd-preview-strip' }, e('span', null, snapshot.preview.mode === 'human' ? '人工预览' : 'Agent 验证', ` · ${snapshot.preview.jobId} · 第 ${snapshot.preview.round ?? 1} 轮`), previewLink && snapshot.preview.state === 'ready' ? e('a', { href: previewLink, target: '_blank', rel: 'noopener noreferrer' }, '打开本机预览 ↗') : e('span', null, '预览准备中')),
         e('div', { className: 'dd-home-grid' }, e('div', null, e('div', { className: 'dd-groups' }, ['正在处理', '等我验收', '需要我处理'].map((title, index) => e('section', { key: title, 'aria-label': title }, e('div', { className: 'dd-group-head' }, e('h2', null, title), e('span', null, String(groups[index].length).padStart(2, '0'))), groups[index].length ? groups[index].map(job => e(Job, { key: job.id, job, snapshot, busy, execute, confirm, notify })) : e('p', { className: 'dd-empty' }, ['暂时没有进行中的任务。下一单到来时会出现在这里。', '还没有待验收的交付，完成后会为你留在这里。', '当前没有需要你介入的事项。'][index])))),
           e('details', { className: 'dd-history' }, e('summary', null, `历史记录 · ${groups[3].length}`), groups[3].length ? groups[3].map(job => e(Job, { key: job.id, job, snapshot, busy, execute, confirm, notify })) : e('p', { className: 'dd-empty' }, '暂无历史记录。'))),
@@ -395,7 +401,7 @@ window.__ModuleLoader__.load({
       function confirm(next) { setError(''); setConfirmation(next) }
       const connected = snapshot?.device.credentialReady
       const online = snapshot?.connection.state === 'online'
-      let content = e('div', { className: 'dd-skeleton', role: 'status' }, '正在读取本机接单台…')
+      let content = e('div', { className: 'dd-skeleton', role: 'status' }, '正在读取 dsh外卖员…')
       if (snapshot) {
         if (view === 'connect') content = e(Connection, { busy, execute, connected, onBack: () => changeView('settings'), onSaved: () => changeView(snapshot.configuration.projects.length ? 'home' : 'editor') })
         else if (view === 'editor') content = e(Editor, { key: project?.key ?? 'new', snapshot, project, busy, execute, confirm, onCancel: () => changeView(snapshot.configuration.projects.length ? 'settings' : 'connect'), onSaved: () => { setProject(null); changeView(snapshot.enabled ? 'home' : 'ready') } })
@@ -409,7 +415,7 @@ window.__ModuleLoader__.load({
         lock_busy: '另一接单器仍占用这台设备，或退出状态需要核对。请先停止旧接单器并检查活动会话，不要直接删除锁文件；处理后重试。',
         configuration_error: '本机配置或任务记录无法读取。请核对私有 projects.json、jobs.json 的格式与权限，保留原记录后重试。',
       }[workerState]
-      return e('div', { className: 'dd' }, e('header', { className: 'dd-top' }, e('div', { className: 'dd-brand' }, e(Icon), '接单台', e('small', null, 'DISPATCH DESK')), e('div', { className: 'dd-actions' }, e('span', { className: 'dd-connection', 'data-online': online }, e('i', { className: `dd-dot${snapshot?.connection.state === 'connecting' ? ' dd-pulse' : ''}` }), online ? '已连接' : connected ? '连接中断' : '等待连接'), connected && e(Button, { small: true, disabled: !!busy || (!snapshot.enabled && !snapshot.configuration.projects.length), onClick: () => execute('worker.set', { enabled: !snapshot.enabled }) }, snapshot.enabled ? '暂停接单' : '恢复接单'), connected && e(Button, { small: true, disabled: !!busy, onClick: () => changeView('settings') }, '项目与设备'))),
+      return e('div', { className: 'dd' }, e('header', { className: 'dd-top' }, e('div', { className: 'dd-brand' }, e(CourierIcon), 'dsh外卖员', e('small', null, 'DSH COURIER')), e('div', { className: 'dd-actions' }, e('span', { className: 'dd-connection', 'data-online': online }, e('i', { className: `dd-dot${snapshot?.connection.state === 'connecting' ? ' dd-pulse' : ''}` }), online ? '已连接' : connected ? '连接中断' : '等待连接'), connected && e(Button, { small: true, disabled: !!busy || (!snapshot.enabled && !snapshot.configuration.projects.length), onClick: () => execute('worker.set', { enabled: !snapshot.enabled }) }, snapshot.enabled ? '暂停接单' : '恢复接单'), connected && e(Button, { small: true, disabled: !!busy, onClick: () => changeView('settings') }, '项目与设备'))),
         guidance && e('div', { className: 'dd-banner', role: 'status' }, e('span', null, guidance), workerState === 'lock_busy' ? e(Button, { small: true, disabled: !!busy, onClick: () => execute('worker.set', { enabled: true }) }, '核对后重试接单') : e(Button, { small: true, disabled: !!busy, onClick: () => changeView('settings') }, workerState === 'migration_required' ? '检查旧数据' : '检查项目配置')),
         error && e('div', { className: 'dd-banner', role: 'alert' }, e('span', null, error), e(Button, { small: true, disabled: !!busy, onClick: async () => { try { await refresh(); setError('') } catch (failure) { setError(failure.message) } } }, '刷新状态')),
         notice && e('div', { className: 'dd-banner', role: 'status' }, e('span', null, notice)), e('main', { className: 'dd-body' }, content),
@@ -420,7 +426,7 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         workspace = () => ctx.get?.('uiWorkspace')
         ctx.effect(() => { const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style); return () => style.remove() }, 'dispatch: panel styles')
-        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'dispatch', order: 16, label: '接单台' }, SidebarIcon))
+        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'dispatch', order: 16, label: 'dsh外卖员' }, SidebarIcon))
         ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'dispatch' }, App))
       },
     }

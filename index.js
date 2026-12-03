@@ -47,7 +47,7 @@ const messages = {
 export async function apply(ctx, config = {}) {
   const base = config.home ?? process.env.DISPATCH_HOME ?? join(homedir(), '.dsh', 'dispatch')
   const legacyBase = config.legacyHome ?? process.env.BATON_HOME ?? join(homedir(), '.dsh', 'baton')
-  if (!isAbsolute(base) || !isAbsolute(legacyBase) || base === legacyBase) throw new Error('接单台需要独立的绝对私有目录。')
+  if (!isAbsolute(base) || !isAbsolute(legacyBase) || base === legacyBase) throw new Error('dsh外卖员需要独立的绝对私有目录。')
   await mkdir(base, { recursive: true, mode: 0o700 })
   const settings = createSettings(base)
   const previews = new PreviewManager()
@@ -303,7 +303,7 @@ export async function apply(ctx, config = {}) {
       }
       return json({ ok: true, preview: await previews.start({ job, project: await previewProject(job), replaceJobId: body.replaceJobId }) })
     }
-    return json({ ok: false, error: '未知操作，请更新接单台后重试。' }, 400)
+    return json({ ok: false, error: '未知操作，请更新 dsh外卖员后重试。' }, 400)
   }
 
   ctx.effect(() => ctx.connection.fetch.register({

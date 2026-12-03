@@ -1,6 +1,6 @@
-# Dispatch Desk
+# DSH Courier
 
-A DSH plugin for managing coding tasks across your devices.
+Put idle devices back to work. A DSH plugin for managing coding tasks across your devices.
 
 - Queue and track tasks.
 - Work on multiple tasks in separate workspaces.

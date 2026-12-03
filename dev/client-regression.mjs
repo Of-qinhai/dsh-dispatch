@@ -74,6 +74,27 @@ async function inspectRepo(page, index = 0, path = '/example/repos/web') {
   return repo
 }
 try {
+  await check('courier branding and sidebar icon in light and dark', null, async page => {
+    await expect(page.locator('.dd-brand')).toHaveText('dsh外卖员DSH COURIER')
+    await expect(page.getByText('把吃灰的设备重新用起来。一举飞升。', { exact: true })).toBeVisible()
+    const icon = page.getByRole('button', { name: 'dsh外卖员', exact: true }).locator('svg')
+    for (const theme of ['light', 'dark']) {
+      await expect(icon).toBeVisible()
+      await expect(icon).toHaveAttribute('width', '18')
+      await expect(icon).toHaveAttribute('height', '18')
+      await expect(icon).toHaveAttribute('aria-hidden', 'true')
+      const geometry = await icon.evaluate(element => {
+        const bounds = element.getBoundingClientRect()
+        const drawing = element.getBBox()
+        return { width: bounds.width, height: bounds.height, drawing: drawing.width > 0 && drawing.height > 0, color: getComputedStyle(element).stroke, labelColor: getComputedStyle(element.closest('button')).color }
+      })
+      assert.equal(geometry.drawing, true)
+      assert.equal(geometry.color, geometry.labelColor)
+      assert.ok(geometry.width > 0 && geometry.width <= 20 && geometry.height > 0 && geometry.height <= 20)
+      await page.screenshot({ path: join(output, `courier-${theme}.png`), fullPage: true })
+      if (theme === 'light') await page.getByRole('button', { name: '切换明暗' }).click()
+    }
+  })
   await check('first-use file, explicit branches, script preview and hot save', null, async page => {
     await expect(page.getByRole('heading', { name: '让空闲的设备，接住下一件事。' })).toBeFocused()
     await expect(page.locator('[aria-invalid=true]')).toHaveCount(0)
@@ -251,7 +272,7 @@ try {
     await running.getByRole('button', { name: '打开工作区', exact: true }).click()
     await running.getByRole('button', { name: '打开会话', exact: true }).click()
     await expect(page.getByRole('heading', { name: '已打开模拟会话' })).toBeVisible()
-    await page.getByRole('button', { name: '返回接单台', exact: true }).click()
+    await page.getByRole('button', { name: '返回 dsh外卖员', exact: true }).click()
     await page.getByText('历史记录 · 1', { exact: true }).click()
     await expect(page.getByRole('article', { name: '归档旧的测试入口', exact: true })).toBeVisible()
   })

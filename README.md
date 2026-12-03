@@ -5,6 +5,7 @@ Put idle devices back to work. A DSH plugin for managing coding tasks across you
 - Queue and track tasks.
 - Work on multiple tasks in separate workspaces.
 - Review results in one place.
+- Monitor storage usage and reclaim archived workspaces.
 
 ## Installation
 

@@ -52,6 +52,14 @@ test('project settings initially expose safe defaults and existing registration 
   assert.equal(result.credentialReady, true)
   assert.deepEqual(result.configuration.projects, [])
   assert.equal(Object.hasOwn(result.configuration, 'workerToken'), false)
+  assert.equal(result.configuration.storageLimitGb, 50)
+}))
+
+test('storage budget is validated and persisted without changing old configuration semantics', () => fixture(async ({ panel, configuration }) => {
+  assert.equal((await panel({ action: 'projects.save', configuration: { ...configuration, storageLimitGb: 25 }, enabled: false })).ok, true)
+  assert.equal((await panel({ action: 'projects.list' })).configuration.storageLimitGb, 25)
+  for (const value of [0, 1.5, '25', null, 10001]) assert.equal((await panel({ action: 'projects.save', configuration: { ...configuration, storageLimitGb: value }, enabled: false })).ok, false)
+  assert.equal((await panel({ action: 'projects.list' })).configuration.storageLimitGb, 25)
 }))
 
 test('repository inspection reads branches without modifying the source checkout', () => fixture(async ({ panel, source, git }) => {

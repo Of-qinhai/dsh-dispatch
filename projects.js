@@ -18,9 +18,16 @@ export function validateWorkerToken(value) {
   return value
 }
 
+export function storageLimit(configuration) {
+  const value = configuration.storageLimitGb === undefined ? 50 : configuration.storageLimitGb
+  if (!Number.isInteger(value) || value < 1 || value > 10000) throw new Error('工作区容量预算必须为 1–10000 GB 的整数。')
+  return value * 1e9
+}
+
 export function validateProjects(configuration) {
   if (configuration?.version !== 1 || !isAbsolute(configuration.workspaceRoot ?? '') || !Array.isArray(configuration.projects) || configuration.projects.length > 20) throw new Error('projects configuration needs version 1, absolute workspaceRoot and up to 20 projects')
   if (!Number.isInteger(configuration.maxConcurrentJobs ?? 1) || (configuration.maxConcurrentJobs ?? 1) < 1 || configuration.maxConcurrentJobs > 4) throw new Error('maxConcurrentJobs must be 1–4')
+  storageLimit(configuration)
   validateWorkerToken(configuration.workerToken)
   const projects = new Set()
   for (const project of configuration.projects) {

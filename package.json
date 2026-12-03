@@ -1,6 +1,6 @@
 {
   "name": "@ohmynpm/dsh-dispatch",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "A DSH plugin for managing coding tasks across your devices.",
   "private": false,
   "type": "module",
@@ -24,7 +24,7 @@
   },
   "files": [
     "index.js", "client.js", "connection.js", "settings.js", "migration.js", "connect.mjs",
-    "jobs.js", "projects.js", "project-settings.js", "workspaces.js", "previews.js",
+    "jobs.js", "projects.js", "project-settings.js", "workspaces.js", "previews.js", "storage.js",
     "locale/*.json", "icon.svg", "cordis.patch.yml", "README.md", "LICENSE"
   ],
   "dsh": {

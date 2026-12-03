@@ -80,6 +80,32 @@ test('暂停只停止新领取，已运行任务继续观察并回传结果', as
   assert.equal(fixtureState.calls.requests.filter(request => request.type === 'job.claim').length, before)
 })
 
+test('capacity pressure blocks new claims but keeps observing and reporting existing work, then resumes automatically', async t => {
+  const fixtureState = await fixture(t)
+  let blocked = true
+  fixtureState.worker.capacity = async () => { if (blocked) throw Object.assign(new Error(), { code: 'storage_limit' }) }
+  await settle(fixtureState.worker)
+  assert.equal(fixtureState.calls.requests.some(request => request.type === 'job.claim'), false)
+  blocked = false
+  await settle(fixtureState.worker)
+  assert.equal(fixtureState.calls.prompts.length, 1)
+  blocked = true
+  fixtureState.finish()
+  await settle(fixtureState.worker)
+  assert.equal(fixtureState.store.data.jobs['job-1'].status, 'delivered')
+  assert.equal(fixtureState.worker.accepting, true)
+})
+
+test('capacity lost after claiming pauses before workspace creation and never submits an Agent request', async t => {
+  const fixtureState = await fixture(t)
+  fixtureState.worker.capacity = async force => { if (force) throw Object.assign(new Error(), { code: 'storage_low_disk' }) }
+  await settle(fixtureState.worker)
+  assert.equal(fixtureState.store.data.jobs['job-1'].status, 'awaiting_input')
+  assert.equal(fixtureState.calls.creates.length, 0)
+  assert.equal(fixtureState.calls.prompts.length, 0)
+  assert.equal(fixtureState.store.data.jobs['job-1'].failure.code, 'storage_low_disk')
+})
+
 test('热更新任务工作区只影响新领取，已领取的后台准备保留原目录', async t => {
   const fixtureState = await fixture(t)
   let release

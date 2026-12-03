@@ -8,6 +8,7 @@ function publicConfiguration(configuration) {
     version: 1,
     workspaceRoot: configuration.workspaceRoot,
     maxConcurrentJobs: configuration.maxConcurrentJobs ?? 1,
+    storageLimitGb: configuration.storageLimitGb ?? 50,
     projects: configuration.projects.map(project => ({
       key: project.key,
       repositories: project.repositories.map(({ key, path, remote, baseRef, targetRef, writable }) => ({ key, path, remote, baseRef, targetRef, writable })),
@@ -54,7 +55,7 @@ export function createProjectSettings({ base, projectsFile = join(base, 'project
       let credentialReady = false
       try { await resolveWorkerToken(configuration); credentialReady = true } catch {}
       return {
-        configuration: configuration ? publicConfiguration(configuration) : { version: 1, workspaceRoot: join(base, 'workspaces'), maxConcurrentJobs: 1, projects: [] },
+        configuration: configuration ? publicConfiguration(configuration) : { version: 1, workspaceRoot: join(base, 'workspaces'), maxConcurrentJobs: 1, storageLimitGb: 50, projects: [] },
         enabled: settings.dispatchEnabled ?? enabled,
         credentialReady,
       }
@@ -80,7 +81,7 @@ export function createProjectSettings({ base, projectsFile = join(base, 'project
         try {
           configuration = publicConfiguration(validateProjects({ ...body.configuration, workerToken }))
         } catch {
-          throw new Error('请检查并发数（1–4）、项目、仓库、分支、材料及预览配置。预览需使用允许写入的任务仓库、命令参数数组及包含预览地址的固定端口。')
+          throw new Error('请检查容量预算（1–10000 GB）、并发数（1–4）、项目、仓库、分支、材料及预览配置。预览需使用允许写入的任务仓库、命令参数数组及包含预览地址的固定端口。')
         }
         configuration.workspaceRoot = await managedDirectory(configuration.workspaceRoot)
         for (const project of configuration.projects) {

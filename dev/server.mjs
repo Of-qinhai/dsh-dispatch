@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { readFile } from 'node:fs/promises'
 import { parseConnection } from '../settings.js'
+import { evaluateCapacity } from '../storage.js'
 
 const { build } = createRequire(import.meta.url)('esbuild')
 const initial = () => ({
@@ -10,7 +11,7 @@ const initial = () => ({
   connection: { state: 'disconnected' },
   device: { displayName: '我的开发设备', credentialReady: false },
   authorizedProjects: [],
-  configuration: { version: 1, workspaceRoot: '/example/dispatch-workspaces', maxConcurrentJobs: 1, projects: [] },
+  configuration: { version: 1, workspaceRoot: '/example/dispatch-workspaces', maxConcurrentJobs: 1, storageLimitGb: 50, projects: [] },
   enabled: false, worker: { state: 'stopped' }, jobs: [], preview: { state: 'idle' }, migration: { available: false },
 })
 export const demoJobs = [
@@ -21,6 +22,10 @@ export const demoJobs = [
 ]
 const demoProject = { key: 'example-web', repositories: [{ key: 'web', path: '/example/repos/web', remote: 'origin', baseRef: 'refs/remotes/origin/dev', targetRef: 'refs/heads/release', writable: true }], materials: { reader: 'meegle', linkedTools: [] }, preview: { url: 'http://127.0.0.1:5173/', services: [{ repository: 'web', port: 5173, command: ['npm', 'run', 'dev', '--', '--port', '5173', '--strictPort'] }] } }
 let state = initial()
+const storage = () => {
+  const workspaces = state.jobs.filter(job => job.workspaceReady).map(job => ({ jobId: job.id, bytes: job.id === 'job-review' ? 8e9 : 6e9 }))
+  return { ...evaluateCapacity({ usedBytes: 1e9 + workspaces.reduce((total, item) => total + item.bytes, 0), limitBytes: (state.configuration.storageLimitGb ?? 50) * 1e9, volumes: [{ totalBytes: 500e9, freeBytes: 150e9 }] }), workspaces, checkedAt: Date.now() }
+}
 let directory = '/example/repos/web'
 let failNext = null
 let requests = []
@@ -79,7 +84,8 @@ export const server = createServer(async (request, response) => {
     const { action } = body
     if (action !== 'snapshot') requests.push({ action, ...(body.jobId ? { jobId: body.jobId } : {}), ...(body.replaceJobId ? { replaceJobId: body.replaceJobId } : {}), ...(body.confirmed ? { confirmed: true } : {}) })
     if (failNext?.action === action) { const failure = failNext; failNext = null; return failure.error ? send(response, { ok: false, error: failure.error }, 409) : reject(response, failure.code ?? 'unavailable', 409) }
-    if (action === 'snapshot') return send(response, state)
+    if (action === 'snapshot') return send(response, { ...state, storage: storage() })
+    if (action === 'storage.refresh') return send(response, { ok: true })
     if (action === 'connection.save') {
       let connection
       try { connection = parseConnection(body.connection) } catch { return reject(response, 'invalid_connection') }
@@ -133,6 +139,12 @@ export const server = createServer(async (request, response) => {
     if (action === 'session') return send(response, { ok: true, exists: state.jobs.some(job => job.sessionId === body.sessionId) })
     if (!job) return reject(response, 'job_not_found', 404)
     if (action === 'dispatch.workspace.open') return send(response, { ok: true })
+    if (['dispatch.workspace.release', 'dispatch.workspace.restore'].includes(action)) {
+      if (!body.confirmed || !job.archived || !['delivered', 'failed'].includes(job.status) || job.reportPending || job.sessionActive || state.preview.jobId === job.id) return send(response, { ok: false, error: '任务尚未归档或仍在使用，工作区已保留。' }, 409)
+      if (action.endsWith('.release')) { job.workspaceReady = false; job.workspaceState = 'released' }
+      else { if (storage().blocked) return send(response, { ok: false, error: '容量预算不足。' }, 409); job.workspaceReady = true; delete job.workspaceState }
+      return send(response, { ok: true })
+    }
     if (action === 'dispatch.preview.start') {
       if (!job.workspaceReady) return reject(response, 'workspace_not_ready')
       if (['running', 'claimed', 'queued', 'cancelled'].includes(job.status)) return send(response, { ok: false, code: 'preview_session_busy', error: '任务会话仍在运行、排队或等待批准，请先在 DSH 处理。' }, 409)

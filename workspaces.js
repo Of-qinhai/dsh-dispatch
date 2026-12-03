@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, realpath } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { lstat, mkdir, readdir, realpath, rm } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { runCommand, validateRef, writePrivateJson } from './projects.js'
 
 const KEY = /^[A-Za-z0-9_-]{1,80}$/
-const inside = (parent, child) => { const path = relative(parent, child); return path !== '' && path !== '..' && !path.startsWith('../') && !isAbsolute(path) }
+const inside = (parent, child) => { const path = relative(parent, child); return path !== '' && path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path) }
 const gitEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))), GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -oBatchMode=yes', GCM_INTERACTIVE: 'never' })
 const git = (cwd, ...args) => runCommand('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'protocol.ext.allow=never', '-c', 'submodule.recurse=false', ...args], { cwd, env: gitEnv() })
 const repositoryOperations = new Map()
@@ -32,7 +32,7 @@ export async function inspectRepository(path) {
   }
 }
 
-export async function prepareWorkspace({ workspaceRoot, project, jobId, onProgress = async () => {} }) {
+export async function prepareWorkspace({ workspaceRoot, project, jobId, onProgress = async () => {}, onPrepared = async () => {} }) {
   await onProgress({ stage: 'validate_repository' })
   if (!KEY.test(jobId ?? '')) throw new Error('invalid job identifier')
   if (!isAbsolute(workspaceRoot ?? '') || !project.repositories?.length) throw new Error('invalid workspace configuration')
@@ -63,7 +63,7 @@ export async function prepareWorkspace({ workspaceRoot, project, jobId, onProgre
     if (error.code === 'EEXIST') throw new Error('existing task root requires review; no worktrees were reused')
     throw error
   }
-  const manifest = { root, repositories: [] }
+  const manifest = { root, managedRoot: managed, repositories: [] }
   await writePrivateJson(join(root, 'manifest.json'), { phase: 'preparing', ...manifest })
   for (const repo of validated) {
     await mutateRepository(repo.mutationKey, async () => {
@@ -79,6 +79,7 @@ export async function prepareWorkspace({ workspaceRoot, project, jobId, onProgre
       await writePrivateJson(join(root, 'manifest.json'), { phase: 'preparing', ...manifest })
       await onProgress({ stage: 'create_worktree', repositoryKey: repo.key })
       await git(repo.source, 'worktree', 'add', '-b', branch, path, sha)
+      await onPrepared(structuredClone(manifest))
     })
   }
   await onProgress({ stage: 'verify_workspace' })
@@ -97,5 +98,93 @@ export async function verifyWorkspace(manifest) {
     if (await realpath(common) !== await realpath(sourceCommon) || await git(repo.path, 'branch', '--show-current') !== repo.branch) throw new Error('worktree repository or branch has changed')
     await git(repo.path, 'merge-base', '--is-ancestor', repo.sha, 'HEAD')
   }
+  return manifest
+}
+
+const workspaceError = code => Object.assign(new Error('Workspace requires review.'), { code })
+const GENERATED = new Set(['node_modules', 'dist', 'build', '.next', '.cache', '.vite', 'coverage'])
+
+async function validateManagedRoot(manifest, workspaceRoot) {
+  const parent = manifest.managedRoot ?? workspaceRoot
+  if (!isAbsolute(parent ?? '') || await realpath(parent) !== parent || !KEY.test(basename(manifest.root ?? '')) || dirname(manifest.root) !== parent || await realpath(manifest.root) !== manifest.root || !manifest.repositories?.length) throw workspaceError('workspace_changed')
+  const keys = new Set()
+  for (const repo of manifest.repositories) {
+    if (!KEY.test(repo.key ?? '') || keys.has(repo.key) || repo.path !== join(manifest.root, repo.key) || !isAbsolute(repo.source ?? '') || !['dispatch', 'baton'].some(prefix => repo.branch?.startsWith(`${prefix}/${basename(manifest.root)}/`))) throw workspaceError('workspace_changed')
+    keys.add(repo.key)
+    await git(repo.source, 'check-ref-format', `refs/heads/${repo.branch}`)
+  }
+  for (const entry of await readdir(manifest.root)) if (entry !== 'manifest.json' && !keys.has(entry)) throw workspaceError('workspace_dirty')
+}
+
+async function taskRepository(repo, head) {
+  try { await lstat(repo.path) } catch (error) { if (error.code === 'ENOENT') return false; throw error }
+  if (await realpath(repo.path) !== repo.path || await realpath(await git(repo.path, 'rev-parse', '--show-toplevel')) !== repo.path || await git(repo.path, 'branch', '--show-current') !== repo.branch) throw workspaceError('workspace_changed')
+  const sourceCommon = await git(repo.source, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+  const common = await git(repo.path, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+  if (await realpath(sourceCommon) !== await realpath(common) || head && await git(repo.path, 'rev-parse', 'HEAD') !== head) throw workspaceError('workspace_changed')
+  return true
+}
+
+async function generatedDirectories(repo) {
+  const status = await git(repo.path, 'status', '--porcelain=v1', '--untracked-files=all', '--ignored=matching', '-z')
+  const generated = new Set()
+  for (const line of status.split('\0').filter(Boolean)) {
+    const path = line.slice(3)
+    const name = path.replace(/\/$/, '')
+    if (!line.startsWith('!! ') || !GENERATED.has(name)) throw workspaceError('workspace_dirty')
+    const directory = join(repo.path, name)
+    const info = await lstat(directory)
+    if (!info.isDirectory() || info.isSymbolicLink() || await realpath(directory) !== directory || await git(repo.path, 'ls-files', '--', name)) throw workspaceError('workspace_dirty')
+    generated.add(directory)
+  }
+  return [...generated]
+}
+
+export async function planWorkspaceRelease(manifest, workspaceRoot) {
+  await validateManagedRoot(manifest, workspaceRoot)
+  await verifyWorkspace(manifest)
+  const heads = {}
+  for (const repo of manifest.repositories) {
+    await generatedDirectories(repo)
+    heads[repo.key] = await git(repo.path, 'rev-parse', 'HEAD')
+  }
+  return { state: 'releasing', manifest, heads, startedAt: Date.now() }
+}
+
+async function verifyRecovery(recovery, workspaceRoot) {
+  const manifest = recovery?.manifest
+  if (!manifest || !recovery.heads) throw workspaceError('workspace_changed')
+  await validateManagedRoot(manifest, workspaceRoot)
+  for (const repo of manifest.repositories) {
+    const head = recovery.heads[repo.key]
+    if (!/^[a-f0-9]{40,64}$/.test(head ?? '') || await git(repo.source, 'rev-parse', '--verify', `refs/heads/${repo.branch}`) !== head) throw workspaceError('workspace_changed')
+    if (await taskRepository(repo, head)) await generatedDirectories(repo)
+  }
+  return manifest
+}
+
+export async function releaseWorkspace(recovery, workspaceRoot) {
+  const manifest = await verifyRecovery(recovery, workspaceRoot)
+  for (const repo of manifest.repositories) {
+    const common = await git(repo.source, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    await mutateRepository(await realpath(common), async () => {
+      if (!await taskRepository(repo, recovery.heads[repo.key])) return
+      for (const directory of await generatedDirectories(repo)) await rm(directory, { recursive: true })
+      await git(repo.source, 'worktree', 'remove', repo.path)
+    })
+  }
+}
+
+export async function restoreWorkspace(recovery, workspaceRoot) {
+  const manifest = await verifyRecovery(recovery, workspaceRoot)
+  for (const repo of manifest.repositories) {
+    const common = await git(repo.source, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    await mutateRepository(await realpath(common), async () => {
+      if (await taskRepository(repo, recovery.heads[repo.key])) return
+      await git(repo.source, 'worktree', 'add', repo.path, repo.branch)
+    })
+  }
+  await verifyWorkspace(manifest)
+  await writePrivateJson(join(manifest.root, 'manifest.json'), { phase: 'ready', ...manifest })
   return manifest
 }

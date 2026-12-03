@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
@@ -77,9 +77,10 @@ async function hostFixture(run, { connected = false, prepare = async () => {}, t
   globalThis.WebSocket = Socket
   const disposers = []
   let route
+  const tools = new Map()
   const context = {
     effect(effect) { const dispose = effect(); if (typeof dispose === 'function') disposers.push(dispose) },
-    tools: { register() { return () => {} } },
+    tools: { register(tool) { tools.set(tool.name, tool); return () => {} } },
     connection: { fetch: { register(value) { route = value; return () => {} } } },
     workspaceRegistry: {}, sessionController: {},
   }
@@ -95,13 +96,49 @@ async function hostFixture(run, { connected = false, prepare = async () => {}, t
       return result
     }
     await new Promise(resolve => setImmediate(resolve))
-    await run({ base, home, source, bundle, requests, configuration, call, context, transport })
+    await run({ base, home, source, bundle, requests, configuration, call, context, transport, tools })
   } finally {
     for (const dispose of disposers.reverse()) await dispose()
     globalThis.WebSocket = originalSocket
     await rm(base, { recursive: true, force: true })
   }
 }
+
+test('Host safely releases and restores archived workspaces and rejects unconfirmed requests', () => hostFixture(async ({ home, call }) => {
+  assert.equal((await call({ action: 'snapshot' })).storage.limitBytes, 50e9)
+  assert.equal((await call({ action: 'dispatch.workspace.release', jobId: 'job-storage' })).code, 'confirmation_required')
+  assert.equal((await call({ action: 'dispatch.workspace.release', jobId: 'job-storage', confirmed: true })).ok, true)
+  let snapshot = await call({ action: 'snapshot' })
+  assert.equal(snapshot.jobs[0].workspaceReady, false)
+  assert.equal(snapshot.jobs[0].workspaceState, 'released')
+  assert.equal((await call({ action: 'dispatch.workspace.open', jobId: 'job-storage' })).ok, false)
+  assert.equal((await call({ action: 'dispatch.workspace.restore', jobId: 'job-storage', confirmed: true })).ok, true)
+  snapshot = await call({ action: 'snapshot' })
+  assert.equal(snapshot.jobs[0].workspaceReady, true)
+  assert.equal(snapshot.jobs[0].workspaceState, undefined)
+  assert.ok(JSON.parse(await readFile(join(home, 'jobs.json'), 'utf8')).jobs['job-storage'].manifest)
+  assert.equal((await call({ action: 'storage.refresh' })).storage.state, 'ok')
+}, { connected: true, prepare: async ({ home, configuration, bundle }) => {
+  const manifest = await prepareWorkspace({ workspaceRoot: configuration.workspaceRoot, project: configuration.projects[0], jobId: 'job-storage' })
+  await writePrivateJson(join(home, 'projects.json'), { ...configuration, workerToken: bundle.workerToken })
+  await writePrivateJson(join(home, 'jobs.json'), { version: 1, jobs: { 'job-storage': { id: 'job-storage', project: 'demo', round: 1, status: 'delivered', phase: 'delivered', archived: true, manifest } } })
+} }))
+
+test('Host preserves an archived workspace when its session is busy or files are untracked', () => hostFixture(async ({ home, call, context, tools }) => {
+  const record = JSON.parse(await readFile(join(home, 'jobs.json'), 'utf8')).jobs['job-storage']
+  context.sessionController.state = async () => ({ running: true })
+  assert.equal((await call({ action: 'dispatch.workspace.release', jobId: record.id, confirmed: true })).code, 'session_busy')
+  context.sessionController.state = async () => ({ running: false })
+  await writeFile(join(record.manifest.repositories[0].path, 'untracked'), 'keep')
+  assert.equal((await call({ action: 'dispatch.workspace.release', jobId: record.id, confirmed: true })).code, 'workspace_dirty')
+  assert.equal(await readFile(join(record.manifest.repositories[0].path, 'untracked'), 'utf8'), 'keep')
+  assert.equal(JSON.parse(await readFile(join(home, 'jobs.json'), 'utf8')).jobs[record.id].workspaceRelease, undefined)
+  assert.equal(JSON.parse(await tools.get('dispatch_job_capacity').execute({ jobId: record.id, round: 1, token: 'foreign' }, { agent: { session: { id: 'foreign' } } })).code, 'result_forbidden')
+}, { connected: true, prepare: async ({ home, configuration, bundle }) => {
+  const manifest = await prepareWorkspace({ workspaceRoot: configuration.workspaceRoot, project: configuration.projects[0], jobId: 'job-storage' })
+  await writePrivateJson(join(home, 'projects.json'), { ...configuration, workerToken: bundle.workerToken })
+  await writePrivateJson(join(home, 'jobs.json'), { version: 1, jobs: { 'job-storage': { id: 'job-storage', project: 'demo', round: 1, status: 'delivered', phase: 'delivered', archived: true, sessionId: 'session-storage', manifest } } })
+} }))
 
 test('首用接入、项目保存和并发热更新无需重载，暂停不关闭连接，移除最后项目仍可查看', () => hostFixture(async ({ home, source, bundle, requests, configuration, call }) => {
   assert.equal((await call({ action: 'connection.save', connection: bundle })).ok, true)
